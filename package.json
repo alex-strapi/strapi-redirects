@@ -36,11 +36,13 @@
   ],
   "scripts": {
     "build": "strapi-plugin build",
-    "test:ts:back": "run -T tsc -p server/tsconfig.json",
-    "test:ts:front": "run -T tsc -p admin/tsconfig.json",
+    "test:ts:back": "run -T tsc -p server/tsconfig.json --noEmit",
+    "test:ts:front": "run -T tsc -p admin/tsconfig.json --noEmit",
     "verify": "strapi-plugin verify",
     "watch": "strapi-plugin watch",
-    "watch:link": "strapi-plugin watch:link"
+    "watch:link": "strapi-plugin watch:link",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@strapi/design-system": "^2.6.0",
@@ -60,7 +62,8 @@
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.30.6",
     "styled-components": "^6.7.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "@strapi/sdk-plugin": "^5.2.6",
@@ -75,5 +78,6 @@
     "name": "redirects",
     "displayName": "Redirects",
     "description": "This plugin allows a user to manage redirects from the admin panel."
-  }
+  },
+  "packageManager": "yarn@4.19.0"
 }

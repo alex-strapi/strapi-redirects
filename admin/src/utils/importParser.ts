@@ -1,4 +1,5 @@
 import csvtojson from 'csvtojson';
+import { normalizeRedirectInput } from '../../../server/src/helpers/redirectInput';
 
 export interface RedirectImportType {
   source: string;
@@ -6,105 +7,129 @@ export interface RedirectImportType {
   permanent: boolean;
 }
 
-interface ValidationResult extends RedirectImportType {
+export interface ValidationResult extends RedirectImportType {
   status: 'VALID' | 'INVALID';
   reason?: string;
-  details: { type: 'NEW' | 'LOOP_DETECTED' | 'DUPLICATE' };
+  details: { type: 'NEW' | 'LOOP_DETECTED' | 'DUPLICATE' | 'INVALID' };
 }
 
-// Helper function to detect immediate loops
-const isImmediateLoop = (source: string, destination: string): boolean => source === destination;
+export class CsvImportError extends Error {}
 
-// Helper function to detect duplicates within the CSV
-const findDuplicate = (
-  redirects: RedirectImportType[],
-  source: string
-): RedirectImportType | undefined => redirects.find((r) => r.source === source);
+const REQUIRED_COLUMNS = ['source', 'destination'];
 
-// Helper function to detect indirect loops more accurately
+/**
+ * Follow the chain from `destination` through the other rows and report whether it leads back
+ * to `origin`.
+ */
 const isIndirectLoop = (
   redirects: RedirectImportType[],
-  source: string,
   destination: string,
-  origin: string = source,
+  origin: string,
   checked: Set<string> = new Set()
 ): boolean => {
-  // Prevent infinite recursion by checking if we've already inspected this URL
   if (checked.has(destination)) return false;
   checked.add(destination);
 
   for (const redirect of redirects) {
-    if (redirect.source === destination) {
-      // If the "destination" URL redirects back to the origin, a loop is detected
-      if (redirect.destination === origin) return true;
-      // Recursively check the next link in the chain
-      if (isIndirectLoop(redirects, redirect.source, redirect.destination, origin, checked))
-        return true;
-    }
+    if (redirect.source !== destination) continue;
+    if (redirect.destination === origin) return true;
+    if (isIndirectLoop(redirects, redirect.destination, origin, checked)) return true;
   }
+
   return false;
 };
 
-const parseAndValidateCSV = async (data: string): Promise<ValidationResult[]> => {
+const lowerCaseKeys = (row: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(row).map(([key, value]) => [key.trim().toLowerCase(), value]));
+
+/**
+ * Parse a CSV of redirects and check each row before anything is sent to the server.
+ *
+ * Column names are case-insensitive. `permanent` accepts true/false, yes/no, 1/0,
+ * permanent/temporary or a status code (301/308 vs 302/307), and defaults to false when the
+ * column is missing.
+ *
+ * @throws CsvImportError when the file can't be used at all (empty, missing columns).
+ */
+export const parseAndValidateCSV = async (data: string): Promise<ValidationResult[]> => {
+  let rawRows: Record<string, unknown>[];
+
   try {
-    const dataRaw = await csvtojson().fromString(data);
-
-    const redirects: RedirectImportType[] = dataRaw.map(
-      (item: any): RedirectImportType => ({
-        source: item.source,
-        destination: item.destination,
-        permanent: item.permanent.toLowerCase() === 'true',
-      })
+    rawRows = await csvtojson({ trim: true, checkType: false }).fromString(
+      data.replace(/^\uFEFF/, '')
     );
+  } catch (error) {
+    throw new CsvImportError('The file could not be read as CSV.');
+  }
 
-    const validationResults: ValidationResult[] = redirects.map((redirect, index, self) => {
-      if (isImmediateLoop(redirect.source, redirect.destination)) {
-        return {
-          ...redirect,
-          status: 'INVALID',
-          reason: 'Immediate loop detected',
-          details: { type: 'LOOP_DETECTED' },
-        };
-      }
+  if (rawRows.length === 0) {
+    throw new CsvImportError('The CSV file has no redirects in it.');
+  }
 
-      // Ensure we don't mark the first occurrence as a duplicate
-      if (findDuplicate(self.slice(0, index), redirect.source)) {
-        return {
-          ...redirect,
-          status: 'INVALID',
-          reason: 'Duplicate redirect',
-          details: { type: 'DUPLICATE' },
-        };
-      }
+  const rows = rawRows.map(lowerCaseKeys);
+  const missing = REQUIRED_COLUMNS.filter((column) => !(column in rows[0]));
+  if (missing.length > 0) {
+    throw new CsvImportError(
+      `The CSV file is missing the ${missing.map((m) => `'${m}'`).join(' and ')} column${
+        missing.length > 1 ? 's' : ''
+      }.`
+    );
+  }
 
-      // Check for indirect loops without including the current redirect in the check
-      if (
-        isIndirectLoop(
-          self.filter((_, idx) => idx !== index),
-          redirect.source,
-          redirect.destination
-        )
-      ) {
-        return {
-          ...redirect,
-          status: 'INVALID',
-          reason: 'Indirect loop detected',
-          details: { type: 'LOOP_DETECTED' },
-        };
-      }
+  const parsed = rows.map((row) => {
+    const input = normalizeRedirectInput(row);
+    return { row, input };
+  });
 
+  const validRows = parsed
+    .filter(({ input }) => input.ok)
+    .map(({ input }) => input.data as RedirectImportType);
+
+  const seenSources = new Set<string>();
+
+  return parsed.map(({ row, input }): ValidationResult => {
+    if (!input.ok || !input.data) {
+      return {
+        source: String(row.source ?? ''),
+        destination: String(row.destination ?? ''),
+        permanent: false,
+        status: 'INVALID',
+        reason: (input.errorMessage || 'Invalid row').replace(/^Invalid redirect: /, ''),
+        details: { type: 'INVALID' },
+      };
+    }
+
+    const redirect = input.data;
+
+    if (redirect.source === redirect.destination) {
       return {
         ...redirect,
-        status: 'VALID',
-        details: { type: 'NEW' },
+        status: 'INVALID',
+        reason: 'Source and destination are the same',
+        details: { type: 'LOOP_DETECTED' },
       };
-    });
+    }
 
-    return validationResults;
-  } catch (error) {
-    console.error('Failed to parse CSV:', error);
-    throw new Error('Error parsing and validating CSV data');
-  }
+    if (seenSources.has(redirect.source)) {
+      return {
+        ...redirect,
+        status: 'INVALID',
+        reason: 'Duplicate source earlier in the file',
+        details: { type: 'DUPLICATE' },
+      };
+    }
+    seenSources.add(redirect.source);
+
+    const others = validRows.filter((other) => other !== redirect);
+    if (isIndirectLoop(others, redirect.destination, redirect.source)) {
+      return {
+        ...redirect,
+        status: 'INVALID',
+        reason: 'Creates a redirect loop with other rows',
+        details: { type: 'LOOP_DETECTED' },
+      };
+    }
+
+    return { ...redirect, status: 'VALID', details: { type: 'NEW' } };
+  });
 };
-
-export { parseAndValidateCSV };

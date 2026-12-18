@@ -6,6 +6,8 @@ export interface RedirectType {
   source: string;
   destination: string;
   permanent: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface RedirectImportType {
@@ -13,6 +15,7 @@ export interface RedirectImportType {
   destination: string;
   permanent: boolean;
   status: string;
+  reason?: string;
 }
 
 export interface PaginationType {
@@ -32,6 +35,7 @@ export interface RedirectModalProps {
 export interface ImportModalProps {
   visible: boolean;
   handleCloseImportModal: () => void;
+  onImported?: () => void;
 }
 
 export interface RedirectInput {
@@ -48,11 +52,11 @@ export interface ImportResult extends RedirectInput {
 }
 
 export interface FindAllParams {
-  sort?: string;
+  sort?: string | string[];
   filters?: Record<string, any>;
   pagination?: {
-    page?: number;
-    pageSize?: number;
+    page?: number | string;
+    pageSize?: number | string;
   };
 }
 
@@ -81,10 +85,16 @@ export interface LifecycleSetting {
   uid: string;
   enabled: boolean;
   field: string;
+  /**
+   * URL pattern for entries of this content type, e.g. `/blog/[field]` or `/[locale]/[field]`.
+   * Defaults to `/[field]`.
+   */
+  pattern?: string;
 }
 
 export interface ContentType {
   uid: string;
   info: { displayName: string };
   fields: { name: string }[];
+  localized?: boolean;
 }

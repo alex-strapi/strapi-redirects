@@ -1,14 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useIntl } from 'react-intl';
+import { useLocation } from 'react-router-dom';
 import {
   useFetchClient,
   unstable_useContentManagerContext as useContentManagerContext,
 } from '@strapi/strapi/admin';
-import { LifecycleSetting, RedirectType } from '../../../types/redirectPluginTypes';
 import { Box, Button, Typography, Flex } from '@strapi/design-system';
+import { ArrowRight } from '@strapi/icons';
+
+import { LifecycleSetting, RedirectType } from '../../../types/redirectPluginTypes';
 import { RedirectModal } from './RedirectModal';
 import { PLUGIN_ID } from '../pluginId';
+import { getTranslation } from '../utils/getTranslation';
+import { formatUrlPattern, getLocaleFromSearch } from '../utils/urlPattern';
 
+/**
+ * Shown in the Content Manager's edit view. When the configured URL field of an existing entry
+ * changes, offer to create a redirect from the old URL to the new one.
+ */
 const RedirectAlert: React.FC = () => {
+  const { formatMessage } = useIntl();
+  const { search } = useLocation();
   const { form, model } = useContentManagerContext();
   const { initialValues, values } = form as {
     initialValues: Record<string, any>;
@@ -17,71 +29,84 @@ const RedirectAlert: React.FC = () => {
 
   const { get } = useFetchClient();
 
-  const [settings, setSettings] = useState<LifecycleSetting[]>([]);
+  const [setting, setSetting] = useState<LifecycleSetting | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
-  const [redirectData, setRedirectData] = useState<RedirectType | null>(null);
-
-  // Fetch lifecycle settings
-  const fetchSettings = async () => {
-    try {
-      const res = await get<{ data: LifecycleSetting[] }>(`/${PLUGIN_ID}/settings`);
-      const settingsArray = Array.isArray(res.data) ? res.data : [];
-      setSettings(settingsArray);
-    } catch (error) {
-      console.error('Error fetching settings:', error);
-    }
-  };
+  const [dismissedFor, setDismissedFor] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchSettings();
-  }, []);
+    let cancelled = false;
+    get<LifecycleSetting[]>(`/${PLUGIN_ID}/settings`)
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res.data) ? res.data : [];
+        setSetting(list.find((s) => s.uid === model) ?? null);
+      })
+      .catch(() => {
+        // Settings are optional; without them the prompt just stays hidden.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model]);
 
-  useEffect(() => {
-    const modelUID = model; // Assuming `model` is a string representing the UID
-    const modelSettings = settings.find((s) => s.uid === modelUID);
+  const redirectData = useMemo<RedirectType | null>(() => {
+    if (!setting?.enabled || !setting.field) return null;
 
-    if (modelSettings?.enabled) {
-      const trackedField = modelSettings.field;
+    const before = initialValues?.[setting.field];
+    const after = values?.[setting.field];
 
-      if (trackedField && initialValues?.[trackedField] !== values?.[trackedField]) {
-        setRedirectData({
-          source: `/${initialValues[trackedField]}` || '',
-          destination: `/${values[trackedField]}` || '',
-          permanent: true, // Default value
-        });
-      } else {
-        setRedirectData(null);
-      }
-    }
-  }, [values, initialValues, settings, model]);
+    // New entries have no old URL to redirect from.
+    if (typeof before !== 'string' || before.trim() === '') return null;
+    if (typeof after !== 'string' || after.trim() === '' || before === after) return null;
 
-  const handleModalClose = () => setModalVisible(false);
+    const locale = getLocaleFromSearch(search);
+    return {
+      source: formatUrlPattern(setting.pattern, before, locale),
+      destination: formatUrlPattern(setting.pattern, after, locale),
+      permanent: true,
+    };
+  }, [setting, initialValues, values, search]);
 
-  if (!redirectData) return null;
+  const key = redirectData ? `${redirectData.source}->${redirectData.destination}` : null;
+  if (!redirectData || key === dismissedFor) return null;
 
   return (
-    <Box padding={4} background="neutral100" shadow="tableShadow">
-      <Box marginBottom={2}>
+    <Box padding={4} background="primary100" borderColor="primary200" hasRadius width="100%">
+      <Flex direction="column" alignItems="stretch" gap={3}>
         <Typography variant="omega">
-          The field <strong>{settings.find((s) => s.uid === model)?.field || 'UID'}</strong> has
-          changed. Would you like to create a redirect?
+          {formatMessage(
+            {
+              id: getTranslation('prompt.message'),
+              defaultMessage:
+                'The {field} field has changed. Create a redirect from the old URL to the new one?',
+            },
+            { field: <strong key="field">{setting?.field}</strong> }
+          )}
         </Typography>
-      </Box>
-      <Button onClick={() => setModalVisible(true)} variant="secondary" size="S">
-        Create Redirect
-      </Button>
+        <Flex gap={2} alignItems="center" wrap="wrap">
+          <Typography variant="pi" textColor="neutral700" ellipsis title={redirectData.source}>
+            {redirectData.source}
+          </Typography>
+          <ArrowRight width="12px" height="12px" aria-hidden />
+          <Typography variant="pi" textColor="neutral700" ellipsis title={redirectData.destination}>
+            {redirectData.destination}
+          </Typography>
+        </Flex>
+        <Button onClick={() => setModalVisible(true)} variant="secondary" size="S" fullWidth>
+          {formatMessage({
+            id: getTranslation('prompt.button'),
+            defaultMessage: 'Create redirect',
+          })}
+        </Button>
+      </Flex>
 
-      {modalVisible && (
-        <RedirectModal
-          visible={modalVisible}
-          selectedRedirect={redirectData}
-          handleCloseRedirectModal={handleModalClose}
-          onRedirectSaved={() => {
-            setRedirectData(null); // Clear the alert after the redirect is saved
-            setModalVisible(false);
-          }}
-        />
-      )}
+      <RedirectModal
+        visible={modalVisible}
+        selectedRedirect={redirectData}
+        handleCloseRedirectModal={() => setModalVisible(false)}
+        onRedirectSaved={() => setDismissedFor(key)}
+      />
     </Box>
   );
 };
