@@ -13,7 +13,12 @@ const createStrapi = (stored: unknown = null) => {
     contentTypes: {
       'api::article.article': {
         info: { displayName: 'Article' },
-        attributes: { title: { type: 'string' }, slug: { type: 'uid' }, body: { type: 'blocks' } },
+        attributes: {
+          title: { type: 'string' },
+          slug: { type: 'uid' },
+          body: { type: 'blocks' },
+          locale: { type: 'string' },
+        },
         pluginOptions: { i18n: { localized: true } },
       },
       'api::tag.tag': { info: { displayName: 'Tag' }, attributes: { count: { type: 'integer' } } },

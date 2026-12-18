@@ -3,6 +3,8 @@ import { ContentType, LifecycleSetting } from '../../../../types/redirectPluginT
 
 export const DEFAULT_URL_PATTERN = '/[field]';
 const FIELD_TYPES = ['string', 'uid'];
+// Attributes Strapi adds itself, which are never an entry's URL.
+const IGNORED_FIELDS = ['locale'];
 
 /**
  * Keep only the setting keys the plugin knows about, with the right types.
@@ -78,7 +80,10 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
         if (!uid.startsWith('api::')) return;
 
         const fields = Object.entries(contentType.attributes)
-          .filter(([, attr]: [string, any]) => FIELD_TYPES.includes(attr.type))
+          .filter(
+            ([name, attr]: [string, any]) =>
+              FIELD_TYPES.includes(attr.type) && !IGNORED_FIELDS.includes(name)
+          )
           .map(([name]) => ({ name }));
 
         if (fields.length > 0) {

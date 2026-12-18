@@ -384,11 +384,11 @@ const HomePage = () => {
                     </Td>
                     <Td>
                       {redirect.permanent ? (
-                        <Badge variant="success">
+                        <Badge backgroundColor="success100" textColor="success700">
                           {t('overview.table.permanent', 'Permanent')}
                         </Badge>
                       ) : (
-                        <Badge variant="secondary">
+                        <Badge backgroundColor="neutral150" textColor="neutral700">
                           {t('overview.table.temporary', 'Temporary')}
                         </Badge>
                       )}

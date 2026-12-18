@@ -64,16 +64,18 @@ const VisuallyHiddenInput = styled.input`
 const ScrollArea = styled(Box)`
   max-height: 50vh;
   overflow: auto;
+  scrollbar-color: ${({ theme }) => theme.colors.neutral300} transparent;
 `;
 
 type Step = 'select' | 'preview' | 'done';
 
-const statusVariant: Record<string, 'success' | 'primary' | 'danger' | 'warning' | 'neutral'> = {
-  VALID: 'neutral',
-  CREATED: 'success',
-  UPDATED: 'primary',
-  INVALID: 'warning',
-  ERROR: 'danger',
+// Explicit colours rather than Badge's `variant`, which older design-system versions ignore.
+const statusColors: Record<string, { backgroundColor: string; textColor: string }> = {
+  VALID: { backgroundColor: 'neutral150', textColor: 'neutral700' },
+  CREATED: { backgroundColor: 'success100', textColor: 'success700' },
+  UPDATED: { backgroundColor: 'primary100', textColor: 'primary700' },
+  INVALID: { backgroundColor: 'warning100', textColor: 'warning700' },
+  ERROR: { backgroundColor: 'danger100', textColor: 'danger700' },
 };
 
 const ImportModal = ({ visible, handleCloseImportModal, onImported }: ImportModalProps) => {
@@ -316,12 +318,12 @@ const ImportModal = ({ visible, handleCloseImportModal, onImported }: ImportModa
                       const reason = (row as any).reason || (row as any).error;
                       return (
                         <Tr key={`${row.source}-${idx}`}>
-                          <Td style={{ maxWidth: '28vw' }}>
+                          <Td style={{ maxWidth: 220 }}>
                             <Typography ellipsis title={row.source}>
                               {row.source}
                             </Typography>
                           </Td>
-                          <Td style={{ maxWidth: '28vw' }}>
+                          <Td style={{ maxWidth: 220 }}>
                             <Typography ellipsis title={row.destination}>
                               {row.destination}
                             </Typography>
@@ -333,13 +335,18 @@ const ImportModal = ({ visible, handleCloseImportModal, onImported }: ImportModa
                                 : t('overview.table.temporary', 'Temporary')}
                             </Typography>
                           </Td>
-                          <Td>
+                          <Td style={{ width: 240, minWidth: 200, whiteSpace: 'normal' }}>
                             <Flex direction="column" alignItems="flex-end" gap={1}>
-                              <Badge variant={statusVariant[row.status] ?? 'neutral'}>
+                              <Badge {...(statusColors[row.status] ?? statusColors.VALID)}>
                                 {row.status}
                               </Badge>
                               {reason && (
-                                <Typography variant="pi" textColor="neutral600" textAlign="right">
+                                <Typography
+                                  variant="pi"
+                                  textColor="neutral600"
+                                  textAlign="right"
+                                  style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                                >
                                   {reason}
                                 </Typography>
                               )}
@@ -372,13 +379,13 @@ const ImportModal = ({ visible, handleCloseImportModal, onImported }: ImportModa
                 loading={isImporting}
                 onClick={handleImport}
               >
-                {t(
-                  'modal.import.confirm',
-                  'Import {count, plural, one {# redirect} other {# redirects}}',
-                  {
-                    count: validRows.length,
-                  }
-                )}
+                {step === 'select'
+                  ? t('pages.homePage.header.button.import', 'Import')
+                  : t(
+                      'modal.import.confirm',
+                      'Import {count, plural, one {# redirect} other {# redirects}}',
+                      { count: validRows.length }
+                    )}
               </Button>
             </>
           )}
