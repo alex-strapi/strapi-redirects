@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { useFetchClient, Layouts } from '@strapi/strapi/admin';
+import { Layouts, Page, useFetchClient, useNotification } from '@strapi/strapi/admin';
 import {
-  Main,
   Box,
   Typography,
   Table,
@@ -11,173 +10,211 @@ import {
   Tr,
   Th,
   Td,
-  Checkbox,
+  Switch,
   SingleSelect,
   SingleSelectOption,
+  TextInput,
+  Loader,
+  Flex,
 } from '@strapi/design-system';
+
 import { PLUGIN_ID } from '../pluginId';
+import { getTranslation } from '../utils/getTranslation';
+import { DEFAULT_URL_PATTERN, formatUrlPattern } from '../utils/urlPattern';
 import { LifecycleSetting, ContentType } from '../../../types/redirectPluginTypes';
 
 const Settings: React.FC = () => {
   const { formatMessage } = useIntl();
+  const { toggleNotification } = useNotification();
   const { get, post } = useFetchClient();
 
+  const t = (id: string, defaultMessage: string, values?: Record<string, any>) =>
+    formatMessage({ id: getTranslation(id), defaultMessage }, values);
+
+  const [isLoading, setIsLoading] = useState(true);
   const [contentTypes, setContentTypes] = useState<ContentType[]>([]);
-  const [lifecycleSettings, setLifecycleSettings] = useState<LifecycleSetting[]>([]);
-
-  /**
-   * Fetch content types
-   */
-  const fetchContentTypes = async () => {
-    try {
-      const res = await get<ContentType[]>(`/${PLUGIN_ID}/content-types`);
-      setContentTypes(res.data || []);
-    } catch (error) {
-      console.error('Error fetching content types:', error);
-    }
-  };
-
-  /**
-   * Fetch lifecycle settings
-   */
-  const fetchLifecycleSettings = async () => {
-    try {
-      const res = await get(`/${PLUGIN_ID}/settings`);
-      const settings = res.data || [];
-
-      const settingsArray = Array.isArray(settings)
-        ? settings
-        : Object.entries(settings as Record<string, Partial<LifecycleSetting>>).map(
-            ([uid, value]) => ({ uid, ...value })
-          );
-
-      setLifecycleSettings(settingsArray);
-    } catch (error) {
-      console.error('Error fetching lifecycle settings:', error);
-      setLifecycleSettings([]); // Fallback to empty array
-    }
-  };
-
-  /**
-   * Update a specific setting
-   */
-  const updateSingleSetting = async (uid: string, changes: Partial<LifecycleSetting>) => {
-    try {
-      await post(`/${PLUGIN_ID}/settings`, { uid, ...changes });
-    } catch (error) {
-      console.error('Error updating lifecycle setting:', error);
-    }
-  };
-
-  /**
-   * Toggle checkbox for a single content type
-   */
-  const handleToggle = (uid: string, enabled: boolean) => {
-    setLifecycleSettings((prev) =>
-      prev.map((setting) => (setting.uid === uid ? { ...setting, enabled } : setting))
-    );
-
-    const current = lifecycleSettings.find((setting) => setting.uid === uid) || { field: '' };
-    updateSingleSetting(uid, { enabled, field: current.field });
-  };
-
-  /**
-   * Change the selected field for a single content type
-   */
-  const handleFieldChange = (uid: string, field: string) => {
-    setLifecycleSettings((prev) =>
-      prev.map((setting) => (setting.uid === uid ? { ...setting, field } : setting))
-    );
-
-    const current = lifecycleSettings.find((setting) => setting.uid === uid) || { enabled: false };
-    updateSingleSetting(uid, { field, enabled: current.enabled });
-  };
+  const [settings, setSettings] = useState<Record<string, LifecycleSetting>>({});
 
   useEffect(() => {
-    fetchContentTypes();
-    fetchLifecycleSettings();
+    const load = async () => {
+      try {
+        const [typesRes, settingsRes] = await Promise.all([
+          get<ContentType[]>(`/${PLUGIN_ID}/content-types`),
+          get<LifecycleSetting[]>(`/${PLUGIN_ID}/settings`),
+        ]);
+        setContentTypes(Array.isArray(typesRes.data) ? typesRes.data : []);
+        const list = Array.isArray(settingsRes.data) ? settingsRes.data : [];
+        setSettings(Object.fromEntries(list.map((s) => [s.uid, s])));
+      } catch (error) {
+        toggleNotification({
+          type: 'danger',
+          message: t('notification.fetchError', 'Settings could not be loaded.'),
+        });
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const settingFor = (ct: ContentType): LifecycleSetting =>
+    settings[ct.uid] ?? {
+      uid: ct.uid,
+      enabled: false,
+      field: ct.fields.find((f) => f.name === 'slug')?.name ?? '',
+      pattern: DEFAULT_URL_PATTERN,
+    };
+
+  const updateLocal = (ct: ContentType, changes: Partial<LifecycleSetting>) => {
+    const next = { ...settingFor(ct), ...changes };
+    setSettings((prev) => ({ ...prev, [ct.uid]: next }));
+    return next;
+  };
+
+  const save = async (setting: LifecycleSetting) => {
+    try {
+      await post(`/${PLUGIN_ID}/settings`, {
+        uid: setting.uid,
+        enabled: setting.enabled,
+        field: setting.field,
+        pattern: setting.pattern || DEFAULT_URL_PATTERN,
+      });
+      toggleNotification({ type: 'success', message: t('settings.saved', 'Settings saved') });
+    } catch (error) {
+      toggleNotification({
+        type: 'danger',
+        message: t('settings.saveError', 'Settings could not be saved. Please try again.'),
+      });
+    }
+  };
+
   return (
-    <Main>
+    <Page.Main>
+      <Page.Title>{t('settings.title', 'Redirect Settings')}</Page.Title>
       <Layouts.Header
-        title={formatMessage({
-          id: `${PLUGIN_ID}.settings.title`,
-          defaultMessage: 'Lifecycle Settings',
-        })}
-        subtitle={formatMessage({
-          id: `${PLUGIN_ID}.settings.subtitle`,
-          defaultMessage:
-            'Enable or disable lifecycle hooks and select fields for each content type (auto-saves).',
-        })}
+        title={t('settings.title', 'Redirect Settings')}
+        subtitle={t(
+          'settings.subtitle',
+          "Suggest a redirect when an entry's URL field changes. Changes save automatically."
+        )}
       />
       <Layouts.Content>
-        <Box padding={4} background="neutral0">
-          {contentTypes.length === 0 ? (
-            <Typography>No content types found.</Typography>
-          ) : (
-            <Table colCount={4} rowCount={contentTypes.length + 1}>
-              <Thead>
-                <Tr>
-                  <Th>
-                    <Typography variant="sigma">Content Type</Typography>
-                  </Th>
-                  <Th>
-                    <Typography variant="sigma">UID</Typography>
-                  </Th>
-                  <Th>
-                    <Typography variant="sigma">Enabled</Typography>
-                  </Th>
-                  <Th>
-                    <Typography variant="sigma">Field</Typography>
-                  </Th>
-                </Tr>
-              </Thead>
-              <Tbody>
-                {contentTypes.map((ct) => {
-                  const setting = lifecycleSettings.find((s) => s.uid === ct.uid) || {
-                    uid: ct.uid,
-                    enabled: false,
-                    field: '',
-                  };
+        {isLoading ? (
+          <Flex justifyContent="center" padding={8}>
+            <Loader>{t('loading', 'Loading...')}</Loader>
+          </Flex>
+        ) : contentTypes.length === 0 ? (
+          <Box padding={6} background="neutral0" hasRadius shadow="tableShadow">
+            <Typography textColor="neutral600">
+              {t('settings.empty', 'No content types with a text or UID field were found.')}
+            </Typography>
+          </Box>
+        ) : (
+          <Table colCount={4} rowCount={contentTypes.length + 1}>
+            <Thead>
+              <Tr>
+                <Th>
+                  <Typography variant="sigma">
+                    {t('settings.table.contentType', 'Content type')}
+                  </Typography>
+                </Th>
+                <Th>
+                  <Typography variant="sigma">
+                    {t('settings.table.enabled', 'Suggest redirects')}
+                  </Typography>
+                </Th>
+                <Th>
+                  <Typography variant="sigma">{t('settings.table.field', 'URL field')}</Typography>
+                </Th>
+                <Th>
+                  <Typography variant="sigma">
+                    {t('settings.table.pattern', 'URL pattern')}
+                  </Typography>
+                </Th>
+              </Tr>
+            </Thead>
+            <Tbody>
+              {contentTypes.map((ct) => {
+                const setting = settingFor(ct);
+                const name = ct.info?.displayName || ct.uid;
+                const example = formatUrlPattern(
+                  setting.pattern,
+                  'my-entry',
+                  ct.localized ? 'en' : ''
+                );
 
-                  return (
-                    <Tr key={ct.uid}>
-                      <Td>
-                        <Typography>{ct.info?.displayName || ct.uid}</Typography>
-                      </Td>
-                      <Td>
-                        <Typography textColor="neutral600">{ct.uid}</Typography>
-                      </Td>
-                      <Td>
-                        <Checkbox
-                          checked={setting.enabled}
-                          onCheckedChange={() => handleToggle(ct.uid, !setting.enabled)}
-                        />
-                      </Td>
-                      <Td>
-                        <SingleSelect
-                          placeholder="Select field"
-                          value={setting.field}
-                          onChange={(value: string) => handleFieldChange(ct.uid, value)}
+                return (
+                  <Tr key={ct.uid}>
+                    <Td>
+                      <Flex direction="column" alignItems="flex-start">
+                        <Typography fontWeight="semiBold">{name}</Typography>
+                        <Typography variant="pi" textColor="neutral600">
+                          {ct.uid}
+                        </Typography>
+                      </Flex>
+                    </Td>
+                    <Td>
+                      <Switch
+                        aria-label={`${t('settings.table.enabled', 'Suggest redirects')}: ${name}`}
+                        checked={setting.enabled}
+                        onCheckedChange={(checked: boolean) =>
+                          save(updateLocal(ct, { enabled: checked }))
+                        }
+                      />
+                    </Td>
+                    <Td>
+                      <SingleSelect
+                        aria-label={`${t('settings.table.field', 'URL field')}: ${name}`}
+                        placeholder={t('settings.field.placeholder', 'Select a field')}
+                        value={setting.field}
+                        onChange={(value: string | number) =>
+                          save(updateLocal(ct, { field: String(value) }))
+                        }
+                        disabled={!setting.enabled}
+                        size="S"
+                      >
+                        {ct.fields.map((field) => (
+                          <SingleSelectOption key={field.name} value={field.name}>
+                            {field.name}
+                          </SingleSelectOption>
+                        ))}
+                      </SingleSelect>
+                    </Td>
+                    <Td style={{ minWidth: 260 }}>
+                      <Flex direction="column" alignItems="stretch" gap={1}>
+                        <TextInput
+                          aria-label={`${t('settings.table.pattern', 'URL pattern')}: ${name}`}
+                          size="S"
+                          value={setting.pattern ?? DEFAULT_URL_PATTERN}
                           disabled={!setting.enabled}
-                        >
-                          {ct.fields.map((field) => (
-                            <SingleSelectOption key={field.name} value={field.name}>
-                              {field.name}
-                            </SingleSelectOption>
-                          ))}
-                        </SingleSelect>
-                      </Td>
-                    </Tr>
-                  );
-                })}
-              </Tbody>
-            </Table>
-          )}
+                          placeholder={DEFAULT_URL_PATTERN}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                            updateLocal(ct, { pattern: e.target.value })
+                          }
+                          onBlur={() => save(settingFor(ct))}
+                        />
+                        <Typography variant="pi" textColor="neutral500">
+                          {example}
+                        </Typography>
+                      </Flex>
+                    </Td>
+                  </Tr>
+                );
+              })}
+            </Tbody>
+          </Table>
+        )}
+        <Box paddingTop={4}>
+          <Typography variant="pi" textColor="neutral600">
+            {t(
+              'settings.pattern.hint',
+              "Use [field] for the field's value and [locale] for the entry's locale, e.g. /blog/[field]"
+            )}
+          </Typography>
         </Box>
       </Layouts.Content>
-    </Main>
+    </Page.Main>
   );
 };
 

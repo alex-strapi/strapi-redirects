@@ -1,13 +1,16 @@
-import * as yup from 'yup';
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { Form, useFetchClient } from '@strapi/strapi/admin';
-import { Modal, Button, Grid, Field, Checkbox, Box, Flex } from '@strapi/design-system';
+import { useFetchClient, useNotification } from '@strapi/strapi/admin';
+import { Modal, Button, Grid, Field, Checkbox, Box } from '@strapi/design-system';
 import { Check } from '@strapi/icons';
 
 import { RedirectModalProps } from '../../../types/redirectPluginTypes';
 import { getTranslation } from '../utils/getTranslation';
 import { PLUGIN_ID } from '../pluginId';
+
+type FormErrors = { source?: string; destination?: string };
+
+const emptyForm = { source: '', destination: '', permanent: false };
 
 const RedirectModal = ({
   visible,
@@ -16,189 +19,189 @@ const RedirectModal = ({
   onRedirectSaved,
 }: RedirectModalProps) => {
   const { formatMessage } = useIntl();
+  const { toggleNotification } = useNotification();
   const { post, put } = useFetchClient();
 
-  // Initialize state with default values to ensure controlled components
-  const [formData, setFormData] = useState({
-    source: '',
-    destination: '',
-    permanent: false, // Initialize as false
-  });
+  const [formData, setFormData] = useState(emptyForm);
+  const [formErrors, setFormErrors] = useState<FormErrors>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // State for tracking form errors
-  const [formErrors, setFormErrors] = useState<{ source?: string; destination?: string }>({});
+  // Only an existing redirect (one with a documentId) is edited; a prefilled one is created.
+  const isEditing = Boolean(selectedRedirect?.documentId);
 
-  // Populate form fields when editing an existing redirect
   useEffect(() => {
-    if (selectedRedirect) {
-      setFormData({
-        source: selectedRedirect.source || '',
-        destination: selectedRedirect.destination || '',
-        permanent: selectedRedirect.permanent || false,
-      });
-    } else {
-      setFormData({
-        source: '',
-        destination: '',
-        permanent: false,
-      });
-    }
-  }, [selectedRedirect]);
+    if (!visible) return;
+    setFormErrors({});
+    setFormData(
+      selectedRedirect
+        ? {
+            source: selectedRedirect.source || '',
+            destination: selectedRedirect.destination || '',
+            permanent: Boolean(selectedRedirect.permanent),
+          }
+        : emptyForm
+    );
+  }, [selectedRedirect, visible]);
 
-  // Handle input changes for text fields
+  const t = (id: string, defaultMessage: string, values?: Record<string, any>) =>
+    formatMessage({ id: getTranslation(id), defaultMessage }, values);
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
-    setFormData((prev) => ({
-      ...prev,
-      [name]: value,
-    }));
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    setFormErrors((prev) => ({ ...prev, [name]: undefined }));
   };
 
-  // Handle checkbox change
-  const handleCheckboxChange = (value: boolean) => {
-    setFormData((prev) => ({
-      ...prev,
-      permanent: value,
-    }));
+  const validate = (): FormErrors => {
+    const errors: FormErrors = {};
+    const required = t('modal.redirect.error.required', 'This field is required');
+    if (!formData.source.trim()) errors.source = required;
+    if (!formData.destination.trim()) errors.destination = required;
+    return errors;
   };
 
-  // Validation schema for the form
-  const validationSchema = yup.object().shape({
-    source: yup.string().required('Source is required'),
-    destination: yup.string().required('Destination is required'),
-    permanent: yup.boolean(),
-  });
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
 
-  // Handle form submission (create or update)
-  const handleSubmit = async (redirect: any) => {
+    const errors = validate();
+    if (Object.keys(errors).length > 0) {
+      setFormErrors(errors);
+      return;
+    }
+
+    const payload = {
+      source: formData.source.trim(),
+      destination: formData.destination.trim(),
+      permanent: formData.permanent,
+    };
+
+    setIsSubmitting(true);
     try {
-      setFormErrors({}); // Clear previous errors
-
-      // Include the 'permanent' field in the redirect object
-      const payload = { ...redirect, permanent: formData.permanent };
-
-      if (selectedRedirect && selectedRedirect.documentId) {
-        // Update existing redirect
-        await put(`${PLUGIN_ID}/${selectedRedirect.documentId}`, payload);
+      if (isEditing) {
+        await put(`/${PLUGIN_ID}/${selectedRedirect!.documentId}`, payload);
       } else {
-        // Create new redirect
-        await post(`${PLUGIN_ID}`, payload);
+        await post(`/${PLUGIN_ID}`, payload);
       }
 
+      toggleNotification({
+        type: 'success',
+        message: isEditing
+          ? t('form.notification.updated', 'Redirect updated')
+          : t('form.notification.created', 'Redirect created'),
+      });
+
+      onRedirectSaved();
       handleCloseRedirectModal();
-      onRedirectSaved(); // Trigger refetching of redirects
     } catch (error: any) {
-      // Handle specific error responses
-      const errorDetails = error?.response?.data?.error?.details;
-      if (errorDetails?.type === 'DUPLICATE') {
-        setFormErrors({ source: error.response.data.error.message });
-      } else if (errorDetails?.type === 'LOOP') {
-        setFormErrors({
-          source: error.response.data.error.message,
-          destination: error.response.data.error.message,
-        });
+      const apiError = error?.response?.data?.error;
+      const type = apiError?.details?.type;
+      const message =
+        apiError?.message || t('modal.redirect.error.generic', 'The redirect could not be saved.');
+
+      if (type === 'LOOP') {
+        setFormErrors({ source: message, destination: message });
+      } else if (type === 'INVALID' && apiError?.details?.field === 'destination') {
+        setFormErrors({ destination: message });
       } else {
-        setFormErrors({ source: 'An error occurred. Please try again.' });
+        setFormErrors({ source: message });
       }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  // Destructure formData for ease of access
-  const { source, destination, permanent } = formData;
-
   return (
-    <Modal.Root onOpenChange={handleCloseRedirectModal} open={visible} labelledBy="title">
+    <Modal.Root
+      open={visible}
+      onOpenChange={(open: boolean) => !open && handleCloseRedirectModal()}
+    >
       <Modal.Content>
         <Modal.Header>
-          <Modal.Title id="title">
-            {selectedRedirect
-              ? formatMessage({
-                  id: getTranslation('modal.redirect.title.edit'),
-                  defaultMessage: 'Edit a Redirect',
-                })
-              : formatMessage({
-                  id: getTranslation('modal.redirect.title.create'),
-                  defaultMessage: 'Add a Redirect',
-                })}
+          <Modal.Title>
+            {isEditing
+              ? t('modal.redirect.title.edit', 'Edit a Redirect')
+              : t('modal.redirect.title.create', 'Add a Redirect')}
           </Modal.Title>
         </Modal.Header>
-        <Form
-          key={selectedRedirect ? selectedRedirect.documentId : 'new'}
-          method={selectedRedirect ? 'PUT' : 'POST'}
-          onSubmit={handleSubmit}
-          validationSchema={validationSchema}
-          initialValues={{ source, destination, permanent }}
-          width={undefined}
-          height={undefined}
-        >
+        <form onSubmit={handleSubmit} noValidate>
           <Modal.Body>
-            <Grid.Root gap={4} gridCols={12}>
-              <Grid.Item col={5}>
-                <Box width="100%">
-                  <Field.Root name="source" error={formErrors.source}>
-                    <Field.Label>
-                      {formatMessage({
-                        id: getTranslation('modal.redirect.field.source'),
-                        defaultMessage: 'Source',
-                      })}
-                    </Field.Label>
-                    <Field.Input type="text" name="source" value={source} onChange={handleChange} />
-                    {formErrors.source && <Field.Error>{formErrors.source}</Field.Error>}
-                  </Field.Root>
-                </Box>
+            <Grid.Root gap={5} gridCols={12}>
+              <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
+                <Field.Root
+                  name="source"
+                  required
+                  error={formErrors.source}
+                  hint={t('modal.redirect.field.source.hint', 'The old path, e.g. /old-page')}
+                >
+                  <Field.Label>{t('modal.redirect.field.source', 'Source')}</Field.Label>
+                  <Field.Input
+                    type="text"
+                    name="source"
+                    value={formData.source}
+                    onChange={handleChange}
+                    placeholder="/old-page"
+                    autoFocus
+                  />
+                  <Field.Hint />
+                  <Field.Error />
+                </Field.Root>
               </Grid.Item>
-              <Grid.Item col={5}>
-                <Box width="100%">
-                  <Field.Root name="destination" error={formErrors.destination}>
-                    <Field.Label>
-                      {formatMessage({
-                        id: getTranslation('modal.redirect.field.destination'),
-                        defaultMessage: 'Destination',
-                      })}
-                    </Field.Label>
-                    <Field.Input
-                      type="text"
-                      name="destination"
-                      value={destination}
-                      onChange={handleChange}
-                    />
-                    {formErrors.destination && <Field.Error>{formErrors.destination}</Field.Error>}
-                  </Field.Root>
-                </Box>
+              <Grid.Item col={6} s={12} direction="column" alignItems="stretch">
+                <Field.Root
+                  name="destination"
+                  required
+                  error={formErrors.destination}
+                  hint={t(
+                    'modal.redirect.field.destination.hint',
+                    'A path such as /new-page or a full URL'
+                  )}
+                >
+                  <Field.Label>{t('modal.redirect.field.destination', 'Destination')}</Field.Label>
+                  <Field.Input
+                    type="text"
+                    name="destination"
+                    value={formData.destination}
+                    onChange={handleChange}
+                    placeholder="/new-page"
+                  />
+                  <Field.Hint />
+                  <Field.Error />
+                </Field.Root>
               </Grid.Item>
-              <Grid.Item col={2}>
-                <Box width="100%" height="100%">
-                  <Flex alignItems="center" height="100%" paddingTop="16px">
-                    <Checkbox
-                      name="permanent"
-                      checked={permanent}
-                      onCheckedChange={handleCheckboxChange}
-                    >
-                      {formatMessage({
-                        id: getTranslation('modal.redirect.field.permanent'),
-                        defaultMessage: 'Permanent',
-                      })}
-                    </Checkbox>
-                  </Flex>
-                </Box>
+              <Grid.Item col={12} direction="column" alignItems="stretch">
+                <Field.Root
+                  name="permanent"
+                  hint={t(
+                    'modal.redirect.field.permanent.hint',
+                    'Tells browsers and search engines the page has moved for good.'
+                  )}
+                >
+                  <Checkbox
+                    name="permanent"
+                    checked={formData.permanent}
+                    onCheckedChange={(checked: boolean | 'indeterminate') =>
+                      setFormData((prev) => ({ ...prev, permanent: checked === true }))
+                    }
+                  >
+                    {t('modal.redirect.field.permanent', 'Permanent redirect')}
+                  </Checkbox>
+                  <Box paddingTop={1}>
+                    <Field.Hint />
+                  </Box>
+                </Field.Root>
               </Grid.Item>
             </Grid.Root>
           </Modal.Body>
           <Modal.Footer>
-            <Modal.Close>
-              <Button variant="tertiary" onClick={handleCloseRedirectModal}>
-                {formatMessage({
-                  id: getTranslation('modal.cancel'),
-                  defaultMessage: 'Cancel',
-                })}
-              </Button>
-            </Modal.Close>
-
-            <Button type="submit" startIcon={<Check />}>
-              {formatMessage({ id: 'modal.redirect.confirm', defaultMessage: 'Save' })}
+            <Button type="button" variant="tertiary" onClick={handleCloseRedirectModal}>
+              {t('modal.cancel', 'Cancel')}
+            </Button>
+            <Button type="submit" startIcon={<Check />} loading={isSubmitting}>
+              {t('modal.redirect.confirm', 'Save')}
             </Button>
           </Modal.Footer>
-        </Form>
+        </form>
       </Modal.Content>
     </Modal.Root>
   );

@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
-const DEFAULT_PAGE_SIZE = 10;
+export const DEFAULT_PAGE_SIZE = 10;
+export const PAGE_SIZES = [10, 20, 50, 100];
 
 interface SearchQuery {
   pageSize: number;
@@ -10,50 +11,42 @@ interface SearchQuery {
   setNewPageSize: (newPageSize: number) => void;
 }
 
+const readPositiveInt = (value: string | null, fallback: number) => {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+/**
+ * Keep the list's page and page size in the URL so a refresh or a shared link shows the same
+ * page.
+ */
 const useSearchQuery = (): SearchQuery => {
   const { search, pathname } = useLocation();
   const navigate = useNavigate();
 
-  // Using state to manage the pageSize independently
-  const [pageSize, setPageSize] = useState<number>(() => {
-    const searchParams = new URLSearchParams(search);
-    return searchParams.get('pageSize') ? Number(searchParams.get('pageSize')) : DEFAULT_PAGE_SIZE;
-  });
+  const updateParams = useCallback(
+    (changes: Record<string, string>) => {
+      const params = new URLSearchParams(search);
+      Object.entries(changes).forEach(([key, value]) => params.set(key, value));
+      const next = params.toString();
+      if (next !== new URLSearchParams(search).toString()) {
+        navigate({ pathname, search: `?${next}` });
+      }
+    },
+    [search, pathname, navigate]
+  );
 
-  const setNewPage = (newPage: number): void => {
-    const searchParams = new URLSearchParams(search);
-    searchParams.set('page', newPage.toString());
-
-    // Persist existing parameters (like pageSize) and navigate
-    navigate({
-      pathname,
-      search: '?' + searchParams.toString(),
-    });
-  };
-
-  const setNewPageSize = (newPageSize: number): void => {
-    setPageSize(newPageSize); // Update the local state for pageSize
-    const searchParams = new URLSearchParams(search);
-    searchParams.set('pageSize', newPageSize.toString());
-    searchParams.set('page', '1'); // Reset to first page when page size changes
-
-    // Persist other existing parameters and navigate
-    navigate({
-      pathname,
-      search: '?' + searchParams.toString(),
-    });
-  };
-
-  return useMemo((): SearchQuery => {
-    const searchParams = new URLSearchParams(search);
+  return useMemo(() => {
+    const params = new URLSearchParams(search);
 
     return {
-      pageSize, // Using local state value here
-      page: searchParams.get('page') ? Number(searchParams.get('page')) : 1,
-      setNewPage,
-      setNewPageSize,
+      page: readPositiveInt(params.get('page'), 1),
+      pageSize: readPositiveInt(params.get('pageSize'), DEFAULT_PAGE_SIZE),
+      setNewPage: (newPage: number) => updateParams({ page: String(newPage) }),
+      setNewPageSize: (newPageSize: number) =>
+        updateParams({ pageSize: String(newPageSize), page: '1' }),
     };
-  }, [search, pathname, pageSize, navigate]);
+  }, [search, updateParams]);
 };
 
 export { useSearchQuery };
