@@ -10,7 +10,10 @@ import { PLUGIN_ID } from '../pluginId';
 
 const RedirectAlert: React.FC = () => {
   const { form, model } = useContentManagerContext();
-  const { initialValues, values } = form;
+  const { initialValues, values } = form as {
+    initialValues: Record<string, any>;
+    values: Record<string, any>;
+  };
 
   const { get } = useFetchClient();
 

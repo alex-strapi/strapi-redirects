@@ -128,6 +128,8 @@ const RedirectModal = ({
           onSubmit={handleSubmit}
           validationSchema={validationSchema}
           initialValues={{ source, destination, permanent }}
+          width={undefined}
+          height={undefined}
         >
           <Modal.Body>
             <Grid.Root gap={4} gridCols={12}>

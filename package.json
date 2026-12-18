@@ -43,24 +43,24 @@
     "watch:link": "strapi-plugin watch:link"
   },
   "dependencies": {
-    "@strapi/design-system": "^2.0.0-rc.11",
-    "@strapi/icons": "^2.0.0-rc.11",
-    "csvtojson": "^2.0.10",
-    "react-intl": "^6.7.2",
-    "use-debounce": "^10.0.3"
+    "@strapi/design-system": "^2.6.0",
+    "@strapi/icons": "^2.6.0",
+    "csvtojson": "^2.0.14",
+    "react-intl": "^6.8.9",
+    "use-debounce": "^10.1.1"
   },
   "devDependencies": {
-    "@strapi/sdk-plugin": "^5.2.6",
-    "@strapi/strapi": "^5.0.6",
-    "@strapi/typescript-utils": "^5.0.6",
-    "@types/react": "^18.3.11",
-    "@types/react-dom": "^18.3.0",
-    "prettier": "^3.3.3",
+    "@strapi/sdk-plugin": "^5.4.0",
+    "@strapi/strapi": "^5.67.0",
+    "@strapi/typescript-utils": "^5.67.0",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "prettier": "^3.10.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.26.2",
-    "styled-components": "^6.1.13",
-    "typescript": "^5.6.3"
+    "react-router-dom": "^6.30.6",
+    "styled-components": "^6.7.0",
+    "typescript": "^5.9.3"
   },
   "peerDependencies": {
     "@strapi/sdk-plugin": "^5.2.6",

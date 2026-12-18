@@ -30,7 +30,7 @@ const Settings: React.FC = () => {
    */
   const fetchContentTypes = async () => {
     try {
-      const res = await get(`/${PLUGIN_ID}/content-types`);
+      const res = await get<ContentType[]>(`/${PLUGIN_ID}/content-types`);
       setContentTypes(res.data || []);
     } catch (error) {
       console.error('Error fetching content types:', error);
