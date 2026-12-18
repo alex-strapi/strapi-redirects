@@ -1,6 +1,6 @@
 {
   "name": "strapi-v5-redirects",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "description": "This plugin allows a user to manage redirects from the admin panel.",
   "keywords": [],
   "homepage": "https://github.com/alex-strapi/strapi-redirects#readme",
